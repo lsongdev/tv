@@ -4,8 +4,8 @@
   "description": "电影、剧集、动漫与综艺，一个搜索框，找到下一部想看的。",
   "start_url": "./",
   "display": "standalone",
-  "theme_color": "#e8fbfe",
-  "background_color": "#ffffff",
+  "theme_color": "#101114",
+  "background_color": "#101114",
   "categories": [
     "entertainment",
     "video"

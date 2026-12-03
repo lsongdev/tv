@@ -69,3 +69,7 @@ npm run dev
 GitHub Pages 使用 `.github/workflows/pages.yml` 自动发布同一份 `public/`，首次部署需要在 Settings → Pages 选择 GitHub Actions。前端使用相对资源路径与 Hash 路由 `#/s/<year>/<title>/<episode>`，因此在站点根目录和 `/tv/` 子目录下均可刷新、分享详情链接。Worker 将原来的 `/s/...` 链接重定向到 Hash 路由。无需额外打包或复制前端源码。
 
 使用 Node.js 24 执行 `npm test`，验证路由、网关选择、回退和 Worker CORS，无需访问真实数据源。
+
+## 前端界面
+
+使用独立的原生 CSS 与 Preact ESM，不依赖构建工具或全站样式。采用深色影院主题、响应式海报网格、真实目录数据生成的精选卡片。列表每次显示 36 条，按需展开已加载的结果（不额外发起 API 请求）。详情页优先展示播放器与选集，窄屏改为上下布局；连接设置、来源切换、分享链接和数据网关保持不变。

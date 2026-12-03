@@ -5,53 +5,48 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lsong’s TV</title>
   <meta name="description" content="电影、剧集、动漫与综艺，一个搜索框，找到下一部想看的。">
-  <meta name="theme-color" content="#e8fbfe">
+  <meta name="theme-color" content="#101114">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Lsong’s TV">
   <meta property="og:description" content="好内容，不用到处找。">
   <meta name="twitter:card" content="summary">
   <link rel="icon" type="image/png" href="https://lsong.org/assets/web/icon.png">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="https://lsong.org/css/stylesheet.css">
   <link rel="stylesheet" href="./index.css">
   <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.6.17/dist/hls.min.js"></script>
   <script type="module" src="./index.js"></script>
 </head>
 <body>
-  <header class="navbar site-header">
-    <a class="navbar-brand" href="#/" aria-label="Lsong’s TV">
-      <img class="navbar-brand-mark" src="https://lsong.org/assets/web/icon.png" alt="">
-      <span prefix="Lsong’s " class="title">TV</span>
-    </a>
-    <nav aria-label="Main navigation">
-      <a href="https://lsong.org">Home</a>
-      <a href="https://lsong.org/posts">Writing</a>
-      <a href="https://lsong.org/games">Games</a>
-      <a href="https://lsong.org/music">Music</a>
-      <a href="https://lsong.org/apps">Apps</a>
-    </nav>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#/" aria-label="Lsong’s TV 首页">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="4" stroke="currentColor" stroke-width="1.7"/><path d="m10 9 5 3-5 3z" fill="currentColor"/></svg></span>
+        <span>Lsong<span class="brand-accent"> TV</span></span>
+      </a>
+      <nav class="header-nav" aria-label="主导航">
+        <a class="nav-home" href="#/">发现</a>
+        <a href="https://lsong.org/apps">应用</a>
+      </nav>
+      <button class="icon-button settings-trigger" type="button" data-settings-trigger aria-label="设置" title="设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="#191b20"/><circle cx="16" cy="12" r="2" fill="#191b20"/><circle cx="10" cy="17" r="2" fill="#191b20"/></svg>
+      </button>
+    </div>
   </header>
   <main id="app" class="content boot-shell" aria-busy="true">
-    <section class="boot-hero">
-      <div class="skeleton boot-heading"></div>
-      <div class="skeleton boot-copy"></div>
-    </section>
+    <section class="boot-hero skeleton" aria-label="正在加载"></section>
     <section class="video-grid skeleton-grid" aria-label="正在加载视频">
+      <div class="skeleton-card"><div class="skeleton skeleton-poster"></div><div class="skeleton skeleton-title"></div><div class="skeleton skeleton-meta"></div></div>
+      <div class="skeleton-card"><div class="skeleton skeleton-poster"></div><div class="skeleton skeleton-title"></div><div class="skeleton skeleton-meta"></div></div>
       <div class="skeleton-card"><div class="skeleton skeleton-poster"></div><div class="skeleton skeleton-title"></div><div class="skeleton skeleton-meta"></div></div>
       <div class="skeleton-card"><div class="skeleton skeleton-poster"></div><div class="skeleton skeleton-title"></div><div class="skeleton skeleton-meta"></div></div>
       <div class="skeleton-card"><div class="skeleton skeleton-poster"></div><div class="skeleton skeleton-title"></div><div class="skeleton skeleton-meta"></div></div>
       <div class="skeleton-card"><div class="skeleton skeleton-poster"></div><div class="skeleton skeleton-title"></div><div class="skeleton skeleton-meta"></div></div>
     </section>
   </main>
-  <footer class="site-footer footer">
-    <a class="navbar-brand" href="https://lsong.org">
-      <img class="navbar-brand-mark" src="https://lsong.org/assets/web/icon.png" alt="">
-      <span>lsong.org</span>
-    </a>
+  <footer class="site-footer">
+    <a class="footer-brand" href="https://lsong.org">lsong.org</a>
     <p>Independent software, made with care.</p>
-    <nav aria-label="Footer navigation">
-      <button class="settings-trigger" type="button" data-settings-trigger>Settings</button>
-      <a href="mailto:hi@lsong.org">Email</a>
+    <nav aria-label="页脚导航">
       <a href="https://lsong.org/terms.html">Terms</a>
       <a href="https://lsong.org/privacy.html">Privacy</a>
     </nav>
