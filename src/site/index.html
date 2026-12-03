@@ -13,6 +13,7 @@
   <link rel="icon" type="image/png" href="https://lsong.org/assets/web/icon.png">
   <link rel="manifest" href="./manifest.json">
   <link rel="stylesheet" href="./index.css">
+  <script type="module" src="./theme.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.6.17/dist/hls.min.js"></script>
   <script type="module" src="./index.js"></script>
 </head>
@@ -25,10 +26,18 @@
       </a>
       <nav class="header-nav" aria-label="主导航">
         <a class="nav-home" href="#/">发现</a>
-        <a href="https://lsong.org/apps">应用</a>
+        <a href="#/favorites">收藏</a>
       </nav>
+      <form class="header-search" id="global-search" role="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <input type="search" name="q" aria-label="搜索影视" placeholder="搜索影视">
+        <button type="submit" aria-label="搜索">搜索</button>
+      </form>
+      <select class="theme-select" id="theme-select" aria-label="外观主题" title="外观主题">
+        <option value="system">跟随系统</option><option value="light">亮色</option><option value="dark">暗色</option>
+      </select>
       <button class="icon-button settings-trigger" type="button" data-settings-trigger aria-label="设置" title="设置">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="#191b20"/><circle cx="16" cy="12" r="2" fill="#191b20"/><circle cx="10" cy="17" r="2" fill="#191b20"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="var(--surface)"/><circle cx="16" cy="12" r="2" fill="var(--surface)"/><circle cx="10" cy="17" r="2" fill="var(--surface)"/></svg>
       </button>
     </div>
   </header>

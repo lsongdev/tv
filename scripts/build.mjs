@@ -8,6 +8,8 @@ const assets = [
   'index.js',
   'client.js',
   'router.js',
+  'catalog.js',
+  'theme.js',
   'vod.json',
   'manifest.json',
   '_headers',

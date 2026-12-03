@@ -5,13 +5,16 @@ import {
   DEFAULT_PROXY,
   fetchDetail,
   fetchVideos,
+  mergeVideos,
+  workKey,
   normalizeWorkTitle,
   normalizeWorkYear,
 } from './client.js';
-import { workPath, currentRoute } from './router.js';
+import { workPath, browsePath, currentRoute } from './router.js';
+import { CATEGORIES, categoryOf, matchesCategory, newestFirst, toggleFavorite } from './catalog.js';
+import { getTheme, setTheme } from './theme.js';
 
 const FALLBACK_POSTER = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="420" height="600" viewBox="0 0 420 600"%3E%3Crect width="420" height="600" fill="%2323252b"/%3E%3Ccircle cx="210" cy="260" r="70" fill="none" stroke="%23424752" stroke-width="2"/%3E%3Cpath d="M190 222l62 38-62 38z" fill="%23cbd0d6"/%3E%3Ctext x="210" y="370" text-anchor="middle" fill="%238b929e" font-family="sans-serif" font-size="18"%3ENO POSTER%3C/text%3E%3C/svg%3E';
-const ALL_FILTER = '__all__';
 const PAGE_SIZE = 36;
 
 function Icon({ name, size = 20 }) {
@@ -19,6 +22,11 @@ function Icon({ name, size = 20 }) {
     search: [h('circle', { cx: 10.5, cy: 10.5, r: 6.5 }), h('path', { d: 'm16 16 4 4' })],
     play: h('path', { d: 'm9 5 11 7-11 7Z', fill: 'currentColor', stroke: 'none' }),
     arrow: h('path', { d: 'M19 12H5m6-6-6 6 6 6' }),
+    left: h('path', { d: 'm15 5-7 7 7 7' }),
+    right: h('path', { d: 'm9 5 7 7-7 7' }),
+    bookmark: h('path', { d: 'M6 4h12v16l-6-4-6 4z' }),
+    check: h('path', { d: 'm5 12 4 4L19 6' }),
+    pause: h('path', { d: 'M9 5v14m6-14v14' }),
   };
   return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' }, paths[name]);
 }
@@ -44,22 +52,8 @@ function Tag({ children, tone = '' }) {
   return h('span', { className: `tag ${tone}`.trim() }, children);
 }
 
-function SearchForm({ query, setQuery, onSearch }) {
-  return h('form', {
-    className: 'form search-form',
-    onSubmit: event => { event.preventDefault(); onSearch(); },
-  }, [
-    h('span', { className: 'search-icon' }, h(Icon, { name: 'search' })),
-    h('input', {
-      className: 'input',
-      type: 'search',
-      value: query,
-      onInput: event => setQuery(event.currentTarget.value),
-      placeholder: '搜索电影、剧集、综艺…',
-      'aria-label': '搜索视频',
-    }),
-    h('button', { className: 'button primary-button', type: 'submit' }, '搜索'),
-  ]);
+function useFallback(event) {
+  if (event.currentTarget.src !== FALLBACK_POSTER) event.currentTarget.src = FALLBACK_POSTER;
 }
 
 function VideoCard({ video }) {
@@ -72,7 +66,7 @@ function VideoCard({ video }) {
         src: video.poster || FALLBACK_POSTER,
         alt: video.title,
         loading: 'lazy',
-        onError: event => { event.currentTarget.src = FALLBACK_POSTER; },
+        onError: useFallback,
       }),
       video.remark && h(Tag, { tone: 'on-poster' }, video.remark),
       h('span', { className: 'poster-play', 'aria-hidden': 'true' }, h(Icon, { name: 'play', size: 26 })),
@@ -113,126 +107,209 @@ function DetailSkeleton() {
   ]);
 }
 
-function Featured({ video }) {
-  if (!video) return h('div', { className: 'feature-placeholder', 'aria-hidden': 'true' }, [
-    h('div', { className: 'feature-orbit' }),
-    h('div', { className: 'feature-symbol' }, h(Icon, { name: 'play', size: 72 })),
-  ]);
-  return h('a', { className: 'featured', href: workPath(video) }, [
-    h('div', { className: 'featured-copy' }, [
-      h('span', { className: 'eyebrow' }, '最近更新'),
-      h('h2', null, video.title),
-      h('p', { className: 'featured-meta' }, [video.year, video.type, video.remark].filter(Boolean).join(' · ')),
-      h('span', { className: 'feature-action' }, [h(Icon, { name: 'play', size: 18 }), '查看详情']),
+function useCatalog(query) {
+  const [state, setState] = useState({ videos: [], loading: true, failed: 0, error: '', hasMore: true, autoBlocked: false });
+  const sources = useRef(null);
+  const pages = useRef(null);
+  const busy = useRef(false);
+  const generation = useRef(0);
+
+  const loadMore = async () => {
+    if (busy.current || (pages.current && !Object.keys(pages.current).length)) return;
+    busy.current = true;
+    const id = generation.current;
+    setState(prev => ({ ...prev, loading: true, error: '', autoBlocked: false }));
+    try {
+      if (!sources.current) {
+        const config = await loadSources();
+        if (id !== generation.current) return;
+        sources.current = config.filter(source => source.isEnabled !== false);
+        pages.current = Object.fromEntries(sources.current.map(source => [source.id, 1]));
+      }
+      const result = await fetchVideos(sources.current, { ac: 'detail', wd: query }, getProxy(), pages.current);
+      if (id !== generation.current) return;
+      pages.current = result.nextPages;
+      setState(prev => {
+        const videos = newestFirst(mergeVideos(prev.videos, result.videos));
+        const error = result.failed && !result.succeeded ? '数据源暂时无法连接，请重试。' : '';
+        return { videos, loading: false, failed: result.failed, error, hasMore: Object.keys(pages.current).length > 0,
+          autoBlocked: !!error || (videos.length === prev.videos.length && !!Object.keys(pages.current).length) };
+      });
+    } catch (error) {
+      if (id === generation.current) setState(prev => ({ ...prev, loading: false, error: error.message || '无法加载目录', autoBlocked: true }));
+    } finally {
+      if (id === generation.current) busy.current = false;
+    }
+  };
+
+  useEffect(() => {
+    generation.current++;
+    void loadMore();
+    return () => { generation.current++; busy.current = false; };
+  }, []);
+  return { ...state, loadMore };
+}
+
+function Carousel({ videos, loading }) {
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [interacting, setInteracting] = useState(false);
+  const [reduced, setReduced] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const slides = useRef([]);
+  // Freeze the initial selection so fetching further catalog pages does not jump the carousel.
+  if (!slides.current.length && videos.length) {
+    const candidates = videos.filter(video => video.poster);
+    const distinct = [];
+    for (const category of CATEGORIES) {
+      const match = candidates.find(video => categoryOf(video.type) === category.id);
+      if (match) distinct.push(match);
+    }
+    slides.current = [...distinct, ...candidates.filter(video => !distinct.includes(video))].slice(0, 5);
+    if (!slides.current.length) slides.current = videos.slice(0, 5);
+  }
+  const items = slides.current;
+  useEffect(() => {
+    const media = matchMedia('(prefers-reduced-motion: reduce)');
+    const change = event => setReduced(event.matches);
+    media.addEventListener('change', change);
+    return () => media.removeEventListener('change', change);
+  }, []);
+  useEffect(() => {
+    if (items.length < 2 || paused || interacting || reduced) return;
+    const timer = setInterval(() => setIndex(value => (value + 1) % items.length), 6500);
+    return () => clearInterval(timer);
+  }, [items.length, paused, interacting, reduced]);
+  if (!items.length) return loading ? h('section', { className: 'carousel-shell skeleton', 'aria-label': '正在加载精选' }) : null;
+  const video = items[index % items.length];
+  const move = delta => setIndex(value => (value + delta + items.length) % items.length);
+  return h('section', { className: 'carousel-shell', 'aria-label': '精选影视', 'aria-roledescription': '轮播',
+    onMouseEnter: () => setInteracting(true), onMouseLeave: () => setInteracting(false),
+    onFocusIn: () => setInteracting(true), onFocusOut: event => { if (!event.currentTarget.contains(event.relatedTarget)) setInteracting(false); },
+    onKeyDown: event => {
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); move(event.key === 'ArrowLeft' ? -1 : 1); }
+    },
+  }, [
+    h('img', { className: 'hero-backdrop', src: video.poster || FALLBACK_POSTER, alt: '', onError: useFallback }),
+    h('div', { className: 'carousel-slide', key: workKey(video) }, [
+      h('div', { className: 'carousel-copy' }, [
+        h('p', { className: 'eyebrow' }, '精选 · FEATURED'),
+        h('h1', null, video.title),
+        h('p', { className: 'hero-meta' }, [video.year, video.type, video.area, video.remark].filter(Boolean).join(' · ')),
+        video.content && h('p', { className: 'hero-plot' }, video.content),
+        h('a', { className: 'button hero-primary', href: workPath(video) }, [h(Icon, { name: 'play' }), '查看详情']),
+      ]),
+      h('a', { className: 'carousel-poster', href: workPath(video), 'aria-label': `查看${video.title}` },
+        h('img', { src: video.poster || FALLBACK_POSTER, alt: video.title, onError: useFallback })),
     ]),
-    h('img', { src: video.poster || FALLBACK_POSTER, alt: '', onError: event => { event.currentTarget.src = FALLBACK_POSTER; } }),
+    items.length > 1 && h('div', { className: 'carousel-controls' }, [
+      h('div', { className: 'carousel-dots', 'aria-label': '轮播页码' }, items.map((item, i) => h('button', { type: 'button', key: workKey(item),
+        className: i === index ? 'active' : '', 'aria-label': `第 ${i + 1} 张：${item.title}`, 'aria-current': i === index ? 'true' : undefined,
+        onClick: () => setIndex(i) }))),
+      h('div', { className: 'carousel-arrows' }, [
+        h('button', { className: 'hero-icon', type: 'button', 'aria-label': '上一张', onClick: () => move(-1) }, h(Icon, { name: 'left' })),
+        h('button', { className: 'hero-icon', type: 'button', 'aria-label': paused ? '继续轮播' : '暂停轮播', onClick: () => setPaused(value => !value) }, h(Icon, { name: paused ? 'play' : 'pause' })),
+        h('button', { className: 'hero-icon', type: 'button', 'aria-label': '下一张', onClick: () => move(1) }, h(Icon, { name: 'right' })),
+      ]),
+    ]),
   ]);
 }
 
-function HomeView() {
-  const [sources, setSources] = useState([]);
-  const [videos, setVideos] = useState([]);
-  const [query, setQuery] = useState('');
-  const [submittedQuery, setSubmittedQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState(ALL_FILTER);
-  const [limit, setLimit] = useState(PAGE_SIZE);
-  const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState('');
-  const [feature, setFeature] = useState(null);
-  const requestId = useRef(0);
-
-  const requestVideos = async (activeSources, keyword = '') => {
-    const id = ++requestId.current;
-    setLoading(true);
-    setNotice('');
-    setSubmittedQuery(keyword);
-    setLimit(PAGE_SIZE);
-    const params = keyword ? { ac: 'detail', wd: keyword, pg: 1 } : { ac: 'detail', pg: 1 };
-    try {
-      const result = await fetchVideos(activeSources, params, getProxy());
-      if (id !== requestId.current) return;
-      setVideos(result.videos);
-      if (!keyword) setFeature(result.videos.find(video => video.poster) || result.videos[0] || null);
-      if (result.failed === activeSources.length && activeSources.length) setNotice('所有数据源暂时无法连接，请重试或检查连接设置。');
-      else if (result.failed) setNotice(`${result.failed} 个来源暂时不可用，其他来源可正常浏览。`);
-    } catch {
-      if (id === requestId.current) {
-        setVideos([]);
-        setNotice('数据暂时无法加载，请重试或检查连接设置。');
-      }
-    } finally {
-      if (id === requestId.current) setLoading(false);
-    }
-  };
-
-  const initialize = async (keyword = '') => {
-    const id = ++requestId.current;
-    setLoading(true);
-    setNotice('');
-    try {
-      const config = await loadSources();
-      if (id !== requestId.current) return;
-      const enabled = config.filter(source => source.isEnabled !== false);
-      setSources(enabled);
-      await requestVideos(enabled, keyword);
-    } catch (error) {
-      if (id === requestId.current) { setNotice(error.message); setLoading(false); }
-    }
-  };
-
-  useEffect(() => { void initialize(); return () => { requestId.current++; }; }, []);
-
-  const search = () => {
-    setActiveFilter(ALL_FILTER);
-    return sources.length ? requestVideos(sources, query.trim()) : initialize(query.trim());
-  };
-  const categoryCounts = videos.reduce((counts, video) => {
-    const category = String(video.type || '未分类').trim() || '未分类';
-    counts.set(category, (counts.get(category) || 0) + 1);
-    return counts;
-  }, new Map());
-  const filters = [
-    { id: ALL_FILTER, label: '全部', count: videos.length },
-    ...[...categoryCounts.entries()]
-      .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0], 'zh-CN'))
-      .map(([label, count]) => ({ id: label, label, count })),
-  ];
-  const visibleVideos = activeFilter === ALL_FILTER
-    ? videos
-    : videos.filter(video => (String(video.type || '未分类').trim() || '未分类') === activeFilter);
-
-  return h(PageContent, { mainClass: 'tv-main' }, [
-    h('section', { className: 'tv-hero', 'aria-labelledby': 'hero-title' }, [
-      h('div', { className: 'tv-hero-copy' }, [
-        h('p', { className: 'eyebrow hero-kicker' }, [h('span', { className: 'live-dot' }), '发现 · DISCOVER']),
-        h('h1', { id: 'hero-title' }, ['好故事，', h('br'), h('span', null, '现在开场。')]),
-        h('p', { className: 'hero-description' }, '电影、剧集、动漫与综艺，在这里找到下一部想看的。'),
-        h(SearchForm, { query, setQuery, onSearch: search }),
-      ]),
-      h(Featured, { video: feature }),
-    ]),
-    h('section', { className: 'catalog-section', 'aria-labelledby': 'catalog-title', 'aria-busy': loading }, [
-      h('div', { className: 'catalog-heading' }, [
-        h('div', null, [
-          h('p', { className: 'eyebrow' }, submittedQuery ? 'SEARCH' : 'LATEST'),
-          h('h2', { id: 'catalog-title' }, submittedQuery ? '搜索结果' : '最近更新'),
+function CategoryShelf({ category, videos, loading }) {
+  const track = useRef(null);
+  const scroll = direction => track.current?.scrollBy({ left: direction * track.current.clientWidth * .82, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  return h('section', { className: 'category-shelf', 'aria-label': category.label }, [
+    h('div', { className: 'catalog-heading' }, [
+      h('h2', null, category.label),
+      h('div', { className: 'shelf-actions' }, [
+        h('a', { className: 'more-link', href: browsePath(category.id) }, ['查看更多', h(Icon, { name: 'right', size: 16 })]),
+        videos.length > 0 && h('div', { className: 'shelf-arrows' }, [
+          h('button', { className: 'icon-button', type: 'button', 'aria-label': `向左滚动${category.label}`, onClick: () => scroll(-1) }, h(Icon, { name: 'left', size: 17 })),
+          h('button', { className: 'icon-button', type: 'button', 'aria-label': `向右滚动${category.label}`, onClick: () => scroll(1) }, h(Icon, { name: 'right', size: 17 })),
         ]),
-        h('span', { className: 'catalog-count', 'aria-live': 'polite' }, loading ? '正在加载…' : `${visibleVideos.length} 部作品`),
       ]),
-      h('nav', { className: 'filter-bar', 'aria-label': '内容分类' }, filters.map(filter => h('button', {
-        key: filter.id, type: 'button',
-        className: activeFilter === filter.id ? 'active' : '',
-        'aria-pressed': activeFilter === filter.id,
-        onClick: () => { setActiveFilter(filter.id); setLimit(PAGE_SIZE); },
-      }, filter.label))),
-      notice && h('div', { className: 'notice', role: 'status' }, [h('span', null, notice), h('button', { type: 'button', className: 'text-button', onClick: () => sources.length ? requestVideos(sources, submittedQuery) : initialize(submittedQuery) }, '重试')]),
-      loading ? h(CatalogSkeleton, { count: 12 })
-        : visibleVideos.length ? [
-            h('section', { className: 'video-grid', 'aria-live': 'polite' }, visibleVideos.slice(0, limit).map(video => h(VideoCard, { video, key: video.key }))),
-            limit < visibleVideos.length && h('div', { className: 'load-more' }, h('button', { type: 'button', className: 'button', onClick: () => setLimit(value => value + PAGE_SIZE) }, '显示更多')),
-          ]
-          : h('div', { className: 'state' }, [h(Icon, { name: 'search', size: 32 }), h('h3', null, '没有找到相关内容'), h('p', null, '试试其他关键词，或切换分类。')]),
     ]),
+    videos.length ? h('div', { className: 'shelf-track', ref: track }, videos.slice(0, 12).map(video => h(VideoCard, { video, key: workKey(video) })))
+      : loading ? h('div', { className: 'shelf-loading' }, h(CatalogSkeleton, { count: 6 }))
+      : h('p', { className: 'shelf-empty' }, '当前目录暂无此类作品，可查看更多。'),
+  ]);
+}
+
+function InfiniteGrid({ videos, catalog, auto = true }) {
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const sentinel = useRef(null);
+  const buffered = videos.length > limit;
+  const more = buffered || catalog.hasMore;
+  const advance = () => {
+    if (buffered) setLimit(value => value + PAGE_SIZE);
+    else if (!catalog.loading && catalog.hasMore) void catalog.loadMore();
+  };
+  useEffect(() => {
+    if (!auto || !videos.length || catalog.loading || !more || (!buffered && catalog.autoBlocked) || !sentinel.current || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); advance(); }
+    }, { rootMargin: '300px' });
+    observer.observe(sentinel.current);
+    return () => observer.disconnect();
+  }, [auto, videos.length, limit, catalog.loading, more, buffered, catalog.autoBlocked]);
+  return [
+    videos.length ? h('div', { className: 'video-grid' }, videos.slice(0, limit).map(video => h(VideoCard, { video, key: workKey(video) })))
+      : catalog.loading ? h(CatalogSkeleton, { count: 12 })
+      : h('div', { className: 'state' }, [h(Icon, { name: 'search', size: 30 }), h('h3', null, '暂无相关作品'), h('p', null, catalog.hasMore ? '可以继续加载目录，或更换筛选条件。' : '试试其他关键词或分类。')]),
+    h('div', { className: 'feed-status', ref: sentinel, 'aria-live': 'polite' }, [
+      catalog.loading && videos.length > 0 ? h('span', null, '正在加载更多…') :
+        !catalog.loading && more ? h('button', { className: 'button', type: 'button', onClick: advance }, catalog.error || catalog.autoBlocked ? '重试 / 继续加载' : '加载更多')
+        : !catalog.loading && videos.length > 0 ? h('span', null, '已显示全部可用结果') : null,
+    ]),
+  ];
+}
+
+function CatalogView({ route }) {
+  const home = route.name === 'home';
+  const category = route.category || 'all';
+  const query = route.query || '';
+  const catalog = useCatalog(query);
+  const videos = catalog.videos;
+  const [type, setType] = useState('');
+  useEffect(() => setType(''), [category, query]);
+  const categoryVideos = videos.filter(video => matchesCategory(video, category));
+  const types = [...new Set(categoryVideos.map(video => String(video.type || '')).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  const filtered = type ? categoryVideos.filter(video => video.type === type) : categoryVideos;
+  const notice = catalog.error || (catalog.failed ? `${catalog.failed} 个来源暂时不可用，其他来源可正常浏览。` : '');
+  const message = notice && h('div', { className: 'notice', role: 'status' }, [h('span', null, notice),
+    h('button', { className: 'text-button', type: 'button', disabled: catalog.loading || !catalog.hasMore, onClick: catalog.loadMore }, '继续加载')]);
+  if (home) return h(PageContent, { mainClass: 'tv-main' }, [
+    h(Carousel, { videos, loading: catalog.loading }),
+    ...CATEGORIES.map(item => h(CategoryShelf, { key: item.id, category: item, videos: videos.filter(video => matchesCategory(video, item.id)), loading: catalog.loading })),
+    h('section', { className: 'catalog-section latest-section', 'aria-label': '最近更新' }, [
+      h('div', { className: 'catalog-heading' }, [h('h2', null, '最近更新'), h('span', { className: 'catalog-count' }, `已加载 ${videos.length} 部`)]),
+      message,
+      h(InfiniteGrid, { videos, catalog }),
+    ]),
+  ]);
+  return h(PageContent, { mainClass: 'browse-page' }, [
+    h('a', { className: 'back-link', href: '#/' }, [h(Icon, { name: 'arrow', size: 18 }), '返回发现']),
+    h('div', { className: 'catalog-heading' }, [
+      h('h1', null, query ? `搜索：${query}` : CATEGORIES.find(item => item.id === category)?.label || '全部影视'),
+      h('span', { className: 'catalog-count' }, `已加载 ${filtered.length} 部`),
+    ]),
+    h('nav', { className: 'filter-bar', 'aria-label': '影视分类' }, [{ id: 'all', label: '全部' }, ...CATEGORIES].map(item =>
+      h('a', { key: item.id, href: browsePath(item.id, query), className: category === item.id ? 'active' : '', 'aria-current': category === item.id ? 'page' : undefined }, item.label))),
+    types.length > 1 && h('div', { className: 'type-filter' }, [
+      h('label', { htmlFor: 'type-filter' }, '类型'),
+      h('select', { id: 'type-filter', value: type, onChange: event => setType(event.currentTarget.value) }, [
+        h('option', { value: '' }, '全部类型'), ...types.map(value => h('option', { key: value, value }, value)),
+      ]),
+    ]),
+    message,
+    h(InfiniteGrid, { key: category + '|' + type, videos: filtered, catalog, auto: true }),
+  ]);
+}
+
+function FavoritesView({ favorites }) {
+  return h(PageContent, { mainClass: 'browse-page' }, [
+    h('div', { className: 'catalog-heading' }, [h('h1', null, '我的收藏'), h('span', { className: 'catalog-count' }, `${favorites.length} 部作品`)]),
+    favorites.length ? h('div', { className: 'video-grid favorite-grid' }, favorites.map(video => h(VideoCard, { video, key: workKey(video) })))
+      : h('div', { className: 'state favorite-grid' }, [h(Icon, { name: 'bookmark', size: 36 }), h('h3', null, '还没有收藏'), h('p', null, '在作品详情页点击收藏，随时回来观看。'), h('a', { className: 'button', href: '#/' }, '发现影视')]),
   ]);
 }
 
@@ -406,14 +483,25 @@ function VideoPlayer({ episode }) {
   ]);
 }
 
-function DetailView({ title, year, requestedEpisode }) {
+function DetailView({ title, year, requestedEpisode, favorites, onFavorite }) {
   const [video, setVideo] = useState(null);
   const [episode, setEpisode] = useState(null);
   const [activeGroup, setActiveGroup] = useState('');
   const [error, setError] = useState('');
+  const [playing, setPlaying] = useState(Boolean(requestedEpisode));
+  const playerRef = useRef(null);
+  const scrollOnPlay = useRef(false);
+
+  useEffect(() => {
+    if (playing && scrollOnPlay.current) {
+      scrollOnPlay.current = false;
+      playerRef.current?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+    }
+  }, [playing]);
 
   useEffect(() => {
     let cancelled = false;
+    setPlaying(Boolean(requestedEpisode));
     setVideo(null);
     setError('');
     loadSources()
@@ -447,6 +535,12 @@ function DetailView({ title, year, requestedEpisode }) {
     setEpisode(nextEpisode);
     window.history.replaceState(null, '', workPath({ title: video.stableTitle, year: video.stableYear }, episodeNumber(nextEpisode, index)));
   };
+  const startPlayback = () => {
+    if (!episode) return;
+    if (playing) playerRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    else { scrollOnPlay.current = true; setPlaying(true); }
+  };
+  const saved = favorites.some(item => workKey(item) === workKey({ title: video.stableTitle || video.title, year: video.stableYear || video.year }));
   const selectGroup = group => {
     const currentIndex = selectedGroup?.episodes.findIndex(item => item.url === episode?.url) ?? -1;
     const currentNumber = episode ? episodeNumber(episode, Math.max(currentIndex, 0)) : '';
@@ -458,40 +552,42 @@ function DetailView({ title, year, requestedEpisode }) {
   };
   return h(PageContent, { mainClass: 'detail-page' }, [
     h('a', { className: 'back-link', href: '#/' }, [h(Icon, { name: 'arrow', size: 18 }), '返回发现']),
-    h('section', { className: 'detail-heading' }, [
-      h('div', null, [
-        h('p', { className: 'eyebrow' }, 'WATCH'),
+    h('section', { className: 'detail-hero', 'aria-label': '影视信息' }, [
+      h('img', { className: 'hero-backdrop', src: video.poster || FALLBACK_POSTER, alt: '', onError: useFallback }),
+      h('img', { className: 'detail-poster', src: video.poster || FALLBACK_POSTER, alt: video.title, onError: useFallback }),
+      h('div', { className: 'detail-info' }, [
+        h('p', { className: 'eyebrow' }, video.type || '影视详情'),
         h('h1', null, video.title),
-        h('div', { className: 'detail-tags' }, [video.type, video.year, video.area, video.remark].filter(Boolean).map(value => h(Tag, null, value))),
+        h('div', { className: 'hero-meta' }, [video.year, video.area, video.language, video.remark].filter(Boolean).map((value, i) => h('span', { key: i }, value))),
+        video.director && h('p', { className: 'credit' }, `导演：${video.director}`),
+        video.actors && h('p', { className: 'credit' }, `主演：${video.actors}`),
+        h('div', { className: 'detail-plot' }, [
+          h('h2', null, '简介'),
+          h('p', null, video.content || '暂无剧情简介。'),
+        ]),
+        h('div', { className: 'detail-actions' }, [
+          h('button', { className: 'button hero-primary', type: 'button', disabled: !episode, onClick: startPlayback }, [h(Icon, { name: 'play' }), playing ? '继续播放' : '立即播放']),
+          h('button', { className: 'button hero-secondary', type: 'button', 'aria-pressed': saved, onClick: () => onFavorite(video) }, [h(Icon, { name: saved ? 'check' : 'bookmark' }), saved ? '已收藏' : '收藏']),
+        ]),
       ]),
-      groups.length > 0 && h('span', { className: 'catalog-count' }, `${groups.length} 条播放线路`),
     ]),
     groups.length ? h('section', { className: 'watch-layout', 'aria-label': '播放与选集' }, [
-      h('div', { className: 'watch-main' }, h(VideoPlayer, { episode })),
-      h('aside', { className: 'watch-panel' }, [
-        h('div', { className: 'panel-heading' }, [h('h2', null, '选集'), h('span', null, `${selectedGroup.episodes.length} 个条目`)]),
-        h('label', { className: 'line-label', htmlFor: 'play-line' }, '播放线路'),
-        h('select', { id: 'play-line', className: 'line-select', value: selectedGroup.key, onChange: event => {
-          const group = groups.find(item => item.key === event.currentTarget.value);
-          if (group) selectGroup(group);
-        } }, groups.map(group => h('option', { value: group.key, key: group.key }, group.label))),
+      h('div', { className: 'watch-main', ref: playerRef }, playing ? h(VideoPlayer, { episode }) :
+        h('div', { className: 'player-placeholder' }, [
+          h('button', { className: 'big-play', type: 'button', 'aria-label': '开始播放', onClick: startPlayback }, h(Icon, { name: 'play', size: 36 })),
+          h('span', null, '点击播放'),
+        ])),
+      h('section', { className: 'watch-panel', 'aria-label': '播放线路与选集' }, [
+        h('div', { className: 'panel-heading' }, [h('h2', null, '播放线路'), h('span', null, `${groups.length} 条线路`)]),
+        h('div', { className: 'source-tabs', 'aria-label': '播放线路' }, groups.map(group => h('button', { type: 'button', key: group.key, className: group.key === selectedGroup.key ? 'active' : '', 'aria-pressed': group.key === selectedGroup.key, onClick: () => selectGroup(group) }, group.label))),
+        h('div', { className: 'panel-heading episode-heading' }, [h('h2', null, '选集'), h('span', null, `${selectedGroup.episodes.length} 个条目`)]),
         h('div', { className: 'episodes', 'aria-label': '剧集列表' }, selectedGroup.episodes.map((item, index) => h('button', {
           className: episode?.url === item.url ? 'active' : '', type: 'button',
           key: `${index}:${item.url}`, 'aria-pressed': episode?.url === item.url, title: item.name,
-          onClick: () => setShareableEpisode(item, index),
+          onClick: () => { setShareableEpisode(item, index); setPlaying(true); },
         }, item.name))),
       ]),
     ]) : h('div', { className: 'notice' }, '该条目暂未返回可用播放地址。'),
-    h('section', { className: 'detail-description', 'aria-labelledby': 'description-title' }, [
-      h('img', { className: 'detail-poster', src: video.poster || FALLBACK_POSTER, alt: video.title, loading: 'lazy', onError: event => { event.currentTarget.src = FALLBACK_POSTER; } }),
-      h('div', { className: 'detail-copy' }, [
-        h('p', { className: 'eyebrow' }, 'ABOUT'),
-        h('h2', { id: 'description-title' }, '剧情简介'),
-        video.director && h('p', { className: 'credit' }, `导演：${video.director}`),
-        video.actors && h('p', { className: 'credit' }, `主演：${video.actors}`),
-        h('p', { className: 'plot' }, video.content || '暂无剧情简介。'),
-      ]),
-    ]),
   ]);
 }
 
@@ -547,15 +643,49 @@ function SettingsDialog() {
   );
 }
 
+function readFavorites() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('tv_favorites') || '[]');
+    return Array.isArray(saved) ? saved.filter(item => item && typeof item.title === 'string') : [];
+  } catch { return []; }
+}
+
 function App() {
   const [route, setRoute] = useState(currentRoute());
+  const [favorites, setFavorites] = useState(readFavorites);
+  const [storageError, setStorageError] = useState('');
+  const onFavorite = video => {
+    const next = toggleFavorite(favorites, video);
+    try { localStorage.setItem('tv_favorites', JSON.stringify(next)); setFavorites(next); setStorageError(''); }
+    catch { setStorageError('当前浏览器无法保存收藏。'); }
+  };
   useEffect(() => {
-    const onHashChange = () => { setRoute(currentRoute()); window.scrollTo(0, 0); };
+    const search = document.getElementById('global-search');
+    const field = search.elements.q;
+    const theme = document.getElementById('theme-select');
+    theme.value = getTheme();
+    field.value = currentRoute().query || '';
+    const onHashChange = () => { const next = currentRoute(); setRoute(next); field.value = next.query || ''; window.scrollTo(0, 0); };
+    const onSearch = event => { event.preventDefault(); window.location.hash = browsePath('all', field.value.trim()); };
+    const onTheme = () => setTheme(theme.value);
     window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    search.addEventListener('submit', onSearch);
+    theme.addEventListener('change', onTheme);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      search.removeEventListener('submit', onSearch);
+      theme.removeEventListener('change', onTheme);
+    };
   }, []);
+  useEffect(() => {
+    document.querySelector('.nav-home')?.toggleAttribute('data-active', route.name !== 'favorites');
+    document.querySelector('.header-nav a[href="#/favorites"]')?.toggleAttribute('data-active', route.name === 'favorites');
+  }, [route.name]);
   return [
-    route.name === 'detail' ? h(DetailView, { ...route, key: 'detail' }) : h(HomeView, { key: 'home' }),
+    route.name === 'detail' ? h(DetailView, { ...route, favorites, onFavorite, key: `detail:${route.title}:${route.year}` })
+      : route.name === 'favorites' ? h(FavoritesView, { favorites, key: 'favorites' })
+      : h(CatalogView, { route, key: `catalog:${route.query || ''}` }),
+    storageError && h('div', { className: 'notice storage-notice', role: 'alert' }, storageError),
     h(SettingsDialog, { key: 'settings' }),
   ];
 }

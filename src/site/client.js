@@ -130,51 +130,65 @@ export async function fetchSource(source, params = {}, proxy = DEFAULT_PROXY) {
   }
 }
 
-export async function fetchVideos(sources, params, proxy = DEFAULT_PROXY) {
-  const enabledSources = sources.filter(source => source.isEnabled !== false);
-  const results = await Promise.allSettled(
-    enabledSources.map(async source => ({
-      source,
-      data: await fetchSource(source, params, proxy),
-    })),
-  );
+export function workKey(video) {
+  return `${normalizeWorkTitle(video.title)}|${normalizeWorkYear(video.year)}`;
+}
 
-  const rawVideos = results
-    .filter(result => result.status === 'fulfilled')
-    .flatMap(result =>
-      result.value.data.list.map(item => normalizeVideo(item, result.value.source)),
-    );
-
+export function mergeVideos(...batches) {
   const unique = new Map();
-  rawVideos.forEach(video => {
-    const dedupeKey = `${normalizeWorkTitle(video.title)}|${normalizeWorkYear(video.year)}`;
-    const existing = unique.get(dedupeKey);
-    const variant = {
-      sourceId: video.sourceId,
-      sourceName: video.sourceName,
-      id: video.id,
-    };
+  for (const video of batches.flat()) {
+    const key = workKey(video);
+    const variants = video.variants || [{ sourceId: video.sourceId, sourceName: video.sourceName, id: video.id }];
+    const sources = video.sources || [video.sourceName];
+    const existing = unique.get(key);
     if (!existing) {
-      unique.set(dedupeKey, {
-        ...video,
-        sources: [video.sourceName],
-        variants: [variant],
-      });
-    } else {
-      if (!existing.sources.includes(video.sourceName)) {
-        existing.sources.push(video.sourceName);
-      }
-      if (!existing.variants.some(item => item.sourceId === variant.sourceId && item.id === variant.id)) {
-        existing.variants.push(variant);
-      }
+      unique.set(key, { ...video, sources: [...new Set(sources.filter(Boolean))], variants: [...variants] });
+      continue;
     }
-  });
+    for (const source of sources) if (source && !existing.sources.includes(source)) existing.sources.push(source);
+    for (const variant of variants) if (!existing.variants.some(item => item.sourceId === variant.sourceId && item.id === variant.id)) existing.variants.push(variant);
+    if (!existing.poster && video.poster) existing.poster = video.poster;
+    if (String(video.updatedAt || '') > String(existing.updatedAt || '')) existing.updatedAt = video.updatedAt;
+  }
+  return [...unique.values()];
+}
 
-  return {
-    videos: [...unique.values()],
-    total: rawVideos.length,
-    failed: results.filter(result => result.status === 'rejected').length,
-  };
+export function nextSourcePage(data, requestedPage) {
+  const page = Number(requestedPage);
+  const last = Number(data.pagecount);
+  if (!Array.isArray(data.list) || !data.list.length) return null;
+  if (Number.isFinite(last) && last > 0 && page >= last) return null;
+  if (Number(data.page) > 0 && Number(data.page) < page) return null;
+  return page + 1;
+}
+
+export async function fetchVideos(sources, params, proxy = DEFAULT_PROXY, pages = null) {
+  const enabledSources = sources.filter(source => source.isEnabled !== false && (!pages || Object.hasOwn(pages, source.id)));
+  const results = await Promise.allSettled(
+    enabledSources.map(async source => {
+      const page = pages?.[source.id] ?? params.pg ?? 1;
+      const data = await fetchSource(source, { ...params, pg: page }, proxy);
+      return { source, data, page };
+    }),
+  );
+  const rawVideos = [];
+  const nextPages = {};
+  let succeeded = 0;
+  results.forEach((result, index) => {
+    const source = enabledSources[index];
+    if (result.status === 'rejected') {
+      nextPages[source.id] = pages?.[source.id] ?? params.pg ?? 1;
+      return;
+    }
+    succeeded++;
+    const { data, page } = result.value;
+    for (const item of data.list) {
+      if (item && typeof item === 'object') rawVideos.push(normalizeVideo(item, source));
+    }
+    const next = nextSourcePage(data, page);
+    if (next !== null) nextPages[source.id] = next;
+  });
+  return { videos: mergeVideos(rawVideos), total: rawVideos.length, failed: results.length - succeeded, succeeded, nextPages };
 }
 
 export async function fetchDetail(source, id, proxy = DEFAULT_PROXY) {
