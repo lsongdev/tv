@@ -8,29 +8,18 @@ import {
   normalizeWorkTitle,
   normalizeWorkYear,
 } from './client.js';
+import { workPath, currentRoute } from './router.js';
 
 const FALLBACK_POSTER = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="420" height="600" viewBox="0 0 420 600"%3E%3Crect width="420" height="600" fill="%23f1f3f5"/%3E%3Ccircle cx="210" cy="260" r="70" fill="none" stroke="%23cbd0d6" stroke-width="2"/%3E%3Cpath d="M190 222l62 38-62 38z" fill="%23cbd0d6"/%3E%3Ctext x="210" y="370" text-anchor="middle" fill="%23868e96" font-family="sans-serif" font-size="18"%3ENO POSTER%3C/text%3E%3C/svg%3E';
 const ALL_FILTER = '__all__';
 
-const getProxy = () => localStorage.getItem('api_proxy') || DEFAULT_PROXY;
-const loadSources = () => fetch('/vod.json').then(response => {
+const getProxy = () => localStorage.getItem('api_proxy') ?? DEFAULT_PROXY;
+const loadSources = () => fetch(new URL('./vod.json', import.meta.url)).then(response => {
   if (!response.ok) throw new Error('无法读取数据源配置');
   return response.json();
 });
 const isHlsUrl = url => /\.m3u8(?:$|[?#])/i.test(url);
 const isDirectMediaUrl = url => /\.(?:m3u8|mp4|m4v|webm|ogv|ogg)(?:$|[?#])/i.test(url);
-
-function pathTitle(value) {
-  return String(value || '')
-    .normalize('NFKC')
-    .replace(/\s+/g, ' ')
-    .trim() || 'untitled';
-}
-
-function workPath({ title, year }, episodeNumber = '') {
-  const base = `/s/${encodeURIComponent(normalizeWorkYear(year) || '0')}/${encodeURIComponent(pathTitle(title))}`;
-  return episodeNumber ? `${base}/${encodeURIComponent(episodeNumber)}` : base;
-}
 
 function PageContent({ children, mainClass = '' }) {
   useEffect(() => {
@@ -386,27 +375,30 @@ function DetailView({ title, year, requestedEpisode }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     setVideo(null);
     setError('');
     loadSources()
       .then(config => loadAggregatedDetail(config, title, year))
       .then(result => {
+        if (cancelled) return;
         const groups = groupEpisodes(result.episodes);
         const requested = findEpisode(groups, requestedEpisode);
         const initialGroup = requested?.group || groups[0];
         const canonicalPath = workPath({ title: result.stableTitle, year: result.stableYear }, requestedEpisode);
-        if (window.location.pathname !== canonicalPath) window.history.replaceState(null, '', canonicalPath);
+        if (window.location.hash !== canonicalPath) window.history.replaceState(null, '', canonicalPath);
         setVideo(result);
         setActiveGroup(initialGroup?.key || '');
         setEpisode(requested?.episode || initialGroup?.episodes[0] || null);
       })
-      .catch(reason => setError(reason.message));
+      .catch(reason => { if (!cancelled) setError(reason.message); });
+    return () => { cancelled = true; };
   }, [title, year, requestedEpisode]);
 
   if (error) {
     return h(PageContent, null, h('div', { className: 'state full-page' }, [
       h('p', null, `加载失败：${error}`),
-      h('a', { href: '/' }, '返回首页'),
+      h('a', { href: '#/' }, '返回首页'),
     ]));
   }
   if (!video) return h(DetailSkeleton);
@@ -504,7 +496,7 @@ function SettingsDialog() {
         h('button', { className: 'dialog-close', type: 'button', 'data-dialog-close': true, 'aria-label': '关闭设置' }, '×'),
       ]),
       h('div', { className: 'dialog-body' }, [
-        h('p', { className: 'muted' }, '部署在 Cloudflare Workers 时使用同源 API。下面的代理地址仅供 GitHub Pages 或普通静态预览回退使用。'),
+        h('p', { className: 'muted' }, 'Cloudflare Workers 使用同源 API；GitHub Pages 使用 tv.lsong.org 网关。网关不可用时可使用下方代理，留空则关闭回退。'),
         h('label', { className: 'dialog-field', htmlFor: 'proxy' }, [
           h('span', null, '静态托管回退代理'),
           h('input', { className: 'input', id: 'proxy', value: proxy, onInput: event => setProxy(event.currentTarget.value) }),
@@ -518,29 +510,12 @@ function SettingsDialog() {
   );
 }
 
-function currentRoute() {
-  const segments = window.location.pathname.split('/').filter(Boolean);
-  if (segments[0] === 's' && (segments.length === 3 || segments.length === 4)) {
-    try {
-      return {
-        name: 'detail',
-        year: decodeURIComponent(segments[1]),
-        title: decodeURIComponent(segments[2]),
-        requestedEpisode: segments[3] ? decodeURIComponent(segments[3]) : '',
-      };
-    } catch (_error) {
-      return { name: 'home' };
-    }
-  }
-  return { name: 'home' };
-}
-
 function App() {
   const [route, setRoute] = useState(currentRoute());
   useEffect(() => {
-    const onPopState = () => setRoute(currentRoute());
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    const onHashChange = () => setRoute(currentRoute());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
   return [
     route.name === 'detail' ? h(DetailView, { ...route, key: 'view' }) : h(HomeView, { key: 'view' }),

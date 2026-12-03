@@ -5,12 +5,12 @@
 ## 数据流
 
 1. `src/site/vod.json` 保存经过白名单约束的数据源。
-2. 浏览器请求同源 `/api/vod`，只提交数据源 ID 和 MacCMS 查询参数。
+2. 浏览器请求 `/api/vod`，只提交数据源 ID 和 MacCMS 查询参数；Workers 和本地开发使用同源 API，GitHub Pages 使用 `https://tv.lsong.org/api/vod`。
 3. Worker 根据 `src/site/vod.json` 解析真实上游地址，转发请求并短时缓存响应。
 4. `src/site/client.js` 把不同来源的 MacCMS 字段转换成统一的视频模型。
 5. 页面按片名、年份和类型去重，并保留来源信息。
 
-GitHub Pages 等纯静态环境没有 `/api/vod`。在这种情况下，客户端会回退到设置页中的 CORS 代理。生产环境建议使用 Cloudflare Worker，避免依赖公开第三方代理。
+GitHub Pages 没有自己的 `/api/vod`，因此默认使用 Cloudflare Worker 网关。Worker 的公开只读 API 允许 `https://lsongdev.github.io` 跨域读取（不使用凭证）。网关失败时可使用设置页中的 CORS 代理，清空代理地址可禁用回退。
 
 ## 数据源格式
 
@@ -66,4 +66,6 @@ npm run dev
 
 本地开发由 Wrangler 同时提供静态资源和 `/api/vod`。部署前执行 `npm run check`，部署到 Cloudflare Workers 执行 `npm run deploy`。
 
-如果继续使用 GitHub Pages，可以发布 `npm run build` 生成的 `public/` 目录，但数据请求将依赖回退代理。
+GitHub Pages 使用 `.github/workflows/pages.yml` 自动发布同一份 `public/`，首次部署需要在 Settings → Pages 选择 GitHub Actions。前端使用相对资源路径与 Hash 路由 `#/s/<year>/<title>/<episode>`，因此在站点根目录和 `/tv/` 子目录下均可刷新、分享详情链接。Worker 将原来的 `/s/...` 链接重定向到 Hash 路由。无需额外打包或复制前端源码。
+
+使用 Node.js 24 执行 `npm test`，验证路由、网关选择、回退和 Worker CORS，无需访问真实数据源。

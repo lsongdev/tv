@@ -1,4 +1,9 @@
 const DEFAULT_PROXY = 'https://proxy.mengze.vip/proxy/';
+const WORKER_ORIGIN = 'https://tv.lsong.org';
+
+export function getApiOrigin(location = window.location) {
+  return location.hostname === 'lsongdev.github.io' ? WORKER_ORIGIN : location.origin;
+}
 
 function requestWithTimeout(url, timeout = 12000) {
   const controller = new AbortController();
@@ -97,7 +102,7 @@ function buildUrl(source, params) {
 }
 
 export async function fetchSource(source, params = {}, proxy = DEFAULT_PROXY) {
-  const apiUrl = new URL('/api/vod', window.location.origin);
+  const apiUrl = new URL('/api/vod', getApiOrigin());
   apiUrl.searchParams.set('source', source.id);
   Object.entries(params).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') {
@@ -105,22 +110,21 @@ export async function fetchSource(source, params = {}, proxy = DEFAULT_PROXY) {
     }
   });
 
-  let response;
+  async function requestData(url) {
+    const response = await requestWithTimeout(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (!Array.isArray(data.list)) throw new Error(data.msg || data.message || '返回格式不正确');
+    return data;
+  }
+
   try {
-    response = await requestWithTimeout(apiUrl.toString());
-    if (!response.headers.get('content-type')?.includes('application/json')) {
-      throw new Error('同源 API 不可用');
-    }
+    return await requestData(apiUrl.toString());
   } catch (error) {
     if (!proxy) throw error;
     const target = buildUrl(source, params);
-    response = await requestWithTimeout(`${proxy}${encodeURIComponent(target)}`);
+    return requestData(`${proxy}${encodeURIComponent(target)}`);
   }
-
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const data = await response.json();
-  if (!Array.isArray(data.list)) throw new Error(data.msg || '返回格式不正确');
-  return data;
 }
 
 export async function fetchVideos(sources, params, proxy = DEFAULT_PROXY) {

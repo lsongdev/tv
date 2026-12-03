@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "test": "node --test",
     "dev": "npm run build && wrangler dev",
     "types": "wrangler types ./types/worker-configuration.d.ts",
-    "check": "npm run build && npm run types && tsc --noEmit && wrangler deploy --dry-run",
+    "check": "npm test && npm run build && npm run types && tsc --noEmit && wrangler deploy --dry-run",
     "sources:check": "node scripts/check-sources.mjs",
     "deploy": "npm run check && wrangler deploy"
   },
