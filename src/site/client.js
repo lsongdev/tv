@@ -2,7 +2,10 @@ const DEFAULT_PROXY = 'https://proxy.mengze.vip/proxy/';
 const WORKER_ORIGIN = 'https://tv.lsong.org';
 
 export function getApiOrigin(location = window.location) {
-  return location.hostname === 'lsongdev.github.io' ? WORKER_ORIGIN : location.origin;
+  // Only local Wrangler development uses a different API origin.
+  return ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+    ? location.origin
+    : WORKER_ORIGIN;
 }
 
 function requestWithTimeout(url, timeout = 12000) {

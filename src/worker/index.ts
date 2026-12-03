@@ -1,5 +1,13 @@
-// Public read-only catalog API; allow the GitHub Pages frontend to read it.
-const PAGES_ORIGIN = 'https://lsongdev.github.io';
+// Public read-only catalog API; allow the GitHub Pages frontend (including its custom domain).
+const PAGES_ORIGINS = new Set(['https://lsongdev.github.io', 'https://lsong.org']);
+
+function withCors(request: Request, response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.append('Vary', 'Origin');
+  const origin = request.headers.get('Origin');
+  if (origin && PAGES_ORIGINS.has(origin)) headers.set('Access-Control-Allow-Origin', origin);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
 
 const ALLOWED_PARAMS = ['ac', 'ids', 't', 'pg', 'wd', 'h'] as const;
 
@@ -17,7 +25,6 @@ function jsonError(message: string, status: number): Response {
       status,
       headers: {
         'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': PAGES_ORIGIN,
         'X-Content-Type-Options': 'nosniff',
       },
     },
@@ -63,7 +70,6 @@ async function proxyVod(request: Request, env: Env): Promise<Response> {
 
   const headers = new Headers({
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': PAGES_ORIGIN,
     'Cache-Control': action === 'detail' ? 'public, max-age=120' : 'public, max-age=30',
     'X-Content-Type-Options': 'nosniff',
     'X-Vod-Source': source.id,
@@ -71,8 +77,7 @@ async function proxyVod(request: Request, env: Env): Promise<Response> {
   return new Response(upstream.body, { status: 200, headers });
 }
 
-export default {
-  async fetch(request, env): Promise<Response> {
+async function handleRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     // Preserve previously shared Worker detail URLs after switching to hash routing.
     if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname.startsWith('/s/')) {
@@ -87,7 +92,7 @@ export default {
       if (url.pathname === '/api/sources') {
         const sources = await getSources(request, env);
         return Response.json(sources.map(({ url: _url, ...source }) => source), {
-          headers: { 'Cache-Control': 'public, max-age=300', 'Access-Control-Allow-Origin': PAGES_ORIGIN },
+          headers: { 'Cache-Control': 'public, max-age=300' },
         });
       }
       return jsonError('Not found', 404);
@@ -99,6 +104,12 @@ export default {
       }));
       return jsonError('The video source is temporarily unavailable', 502);
     }
+}
+
+export default {
+  async fetch(request, env): Promise<Response> {
+    const response = await handleRequest(request, env);
+    return new URL(request.url).pathname.startsWith('/api/') ? withCors(request, response) : response;
   },
 } satisfies ExportedHandler<Env>;
 

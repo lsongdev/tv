@@ -3,7 +3,7 @@
 一个聚合公开影视目录的静态前端，并通过 Cloudflare Worker 提供数据网关。
 
 - Cloudflare Workers: https://tv.lsong.org/
-- GitHub Pages: https://lsongdev.github.io/tv/
+- GitHub Pages: https://lsong.org/tv/ （GitHub 默认入口 https://lsongdev.github.io/tv/）
 
 两个站点共用同一份静态前端；Pages 使用 Worker 的公开只读 API。
 

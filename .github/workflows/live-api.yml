@@ -11,6 +11,10 @@ permissions:
 jobs:
   worker:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        origin: ['https://lsongdev.github.io', 'https://lsong.org']
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -19,7 +23,7 @@ jobs:
         shell: bash
         run: |
           node --input-type=module <<'JS'
-          const origin = 'https://lsongdev.github.io';
+          const origin = '${{ matrix.origin }}';
           const base = 'https://tv.lsong.org';
           let failed = false;
           async function probe(path, validate) {
@@ -61,17 +65,26 @@ jobs:
           const browser = await chromium.launch({ headless: true });
           let failed = false;
           try {
-            for (const url of ['https://lsongdev.github.io/tv/', 'https://tv.lsong.org/']) {
+            for (const url of ['https://lsong.org/tv/', 'https://tv.lsong.org/']) {
               const page = await browser.newPage();
               console.log('Checking', url);
               await page.route('**/*', route => ['image', 'media'].includes(route.request().resourceType()) ? route.abort() : route.continue());
               page.on('pageerror', error => console.error('Page error:', error.message));
               page.on('console', msg => { if (msg.type() === 'error') console.error('Console:', msg.text()); });
               page.on('requestfailed', req => { if (!['image', 'media'].includes(req.resourceType())) console.error('Request failed:', req.url(), req.failure()?.errorText); });
+              let wrongApi = false;
+              page.on('request', req => {
+                const target = new URL(req.url());
+                if (target.pathname === '/api/vod' && target.origin !== 'https://tv.lsong.org') {
+                  wrongApi = true;
+                  console.error('Incorrect API origin:', target.origin);
+                }
+              });
               page.on('response', res => { if (/\/api\/vod|\/vod\.json|\/index\.js|\/client\.js|\/router\.js/.test(res.url())) console.log('Response:', res.status(), res.url()); });
               try {
                 await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
                 await page.locator('.video-card').first().waitFor({ timeout: 60000 });
+                if (wrongApi) throw new Error('Catalog API was requested from an incorrect origin');
                 console.log('Video cards:', await page.locator('.video-card').count());
               } catch (error) {
                 failed = true;

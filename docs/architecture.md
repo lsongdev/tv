@@ -10,7 +10,7 @@
 4. `src/site/client.js` 把不同来源的 MacCMS 字段转换成统一的视频模型。
 5. 页面按片名、年份和类型去重，并保留来源信息。
 
-GitHub Pages 没有自己的 `/api/vod`，因此默认使用 Cloudflare Worker 网关。Worker 的公开只读 API 允许 `https://lsongdev.github.io` 跨域读取（不使用凭证）。网关失败时可使用设置页中的 CORS 代理，清空代理地址可禁用回退。
+GitHub Pages 没有自己的 `/api/vod`，因此默认使用 Cloudflare Worker 网关。生产环境固定使用 `https://tv.lsong.org`，不再从静态站点域名推断网关；只有 localhost、127.0.0.1 和 ::1 使用本地同源 API。Worker 的公开只读 API 允许 `https://lsongdev.github.io` 和 `https://lsong.org` 跨域读取（不使用凭证），并返回 `Vary: Origin`。网关失败时可使用设置页中的 CORS 代理，清空代理地址可禁用回退。
 
 ## 数据源格式
 
