@@ -55,6 +55,30 @@ try {
       assert.ok(overflow <= 2, 'Mobile page overflows: ' + overflow);
       await page.locator('.header-nav a[href="#/favorites"]').click();
       await page.getByRole('heading', { name: '我的收藏' }).waitFor();
+      // Stable long metadata fixture: verify mobile detail density independently of upstream content.
+      const fixture = {
+        vod_id: 'detail-density-fixture', vod_name: '移动端详情布局测试作品',
+        vod_year: '2026', type_name: '剧情片', vod_area: '日本', vod_lang: '日语',
+        vod_remarks: '更新至高清', vod_director: '测试导演',
+        vod_actor: '演员甲、演员乙、演员丙、演员丁、演员戊、演员己、演员庚、演员辛、演员壬、演员癸',
+        vod_content: '这是一段用于验证移动端长简介折叠与展开的测试文本。'.repeat(24),
+        vod_play_from: 'test', vod_play_url: '第一集$https://example.com/fixture.m3u8',
+      };
+      await page.route('**/api/vod?**', route => route.fulfill({
+        json: { list: [fixture], page: 1, pagecount: 1 },
+        headers: { 'Access-Control-Allow-Origin': '*' },
+      }));
+      await page.evaluate(() => { location.hash = '#/s/2026/' + encodeURIComponent('移动端详情布局测试作品'); });
+      const card = page.locator('.detail-hero');
+      await card.waitFor({ timeout: 30000 });
+      const collapsedHeight = (await card.boundingBox()).height;
+      assert.ok(collapsedHeight < 340, 'Mobile detail card is too tall: ' + collapsedHeight);
+      const expand = page.getByRole('button', { name: '展开详情' });
+      await expand.click();
+      assert.equal(await page.getByRole('button', { name: '收起详情' }).getAttribute('aria-expanded'), 'true');
+      assert.ok((await card.boundingBox()).height > collapsedHeight + 100, 'Full description did not expand');
+      await page.getByRole('button', { name: '收起详情' }).click();
+      assert.ok(Math.abs((await card.boundingBox()).height - collapsedHeight) <= 2, 'Detail card did not collapse');
       assert.deepEqual(wrongApis, []);
       assert.deepEqual(errors, []);
       console.log(url, 'release', actual, 'home, theme, responsive layout and favorites passed');

@@ -158,18 +158,23 @@ input::placeholder { color: var(--muted); }
 .favorite-grid { margin-top: 24px; }
 
 /* Detail: poster + metadata, then full-width player and controls. */
-.detail-hero { display: grid; grid-template-columns: minmax(135px, 230px) minmax(0, 1fr); align-items: start; gap: clamp(24px, 4.5vw, 64px); padding: clamp(25px, 4vw, 54px); }
+.detail-hero { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); align-items: start; gap: clamp(18px, 3vw, 40px); padding: clamp(18px, 2.5vw, 32px); }
 .detail-poster, .skeleton-detail-poster { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 11px; border: 1px solid #ffffff30; box-shadow: 0 8px 30px #0004; }
-.detail-info { min-width: 0; }
-.detail-info h1 { margin: 8px 0 12px; }
-.detail-info .hero-meta { margin-bottom: 15px; }
+.detail-info, .detail-summary, .detail-credits { min-width: 0; }
+.detail-info h1 { font-size: clamp(26px, 3.2vw, 42px); margin: 5px 0 8px; }
+.detail-info .hero-meta { margin-bottom: 7px; }
 .detail-info .hero-meta span { display: inline-flex; gap: 10px; align-items: center; }
 .detail-info .hero-meta span + span::before { content: '·'; color: #a5aab5; }
-.credit { margin-block: 5px; font-size: 13px; color: #cbd1d9; overflow-wrap: anywhere; }
-.detail-plot { margin-top: 16px; }
-.detail-plot h2 { font-size: 15px; margin-bottom: 5px; font-weight: 700; }
-.detail-plot p { color: #d6dbe2; line-height: 1.8; font-size: 14px; overflow-wrap: anywhere; white-space: pre-line; }
-.detail-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.credit { margin-block: 2px; font-size: 12px; color: #cbd1d9; overflow-wrap: anywhere; }
+.detail-plot { margin-top: 10px; }
+.detail-plot-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 3px; }
+.detail-plot h2 { font-size: 14px; font-weight: 700; }
+.detail-expand { padding: 3px 0 3px 8px; background: transparent; color: #b9f36f; font-size: 12px; white-space: nowrap; }
+.detail-plot p { color: #d6dbe2; line-height: 1.55; font-size: 13px; overflow-wrap: anywhere; white-space: pre-line; }
+.compact-detail .detail-plot p, .compact-detail .credit { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+.compact-detail .detail-plot p { -webkit-line-clamp: 3; }
+.compact-detail .credit { -webkit-line-clamp: 1; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .detail-actions .button { min-width: 115px; }
 .watch-layout { margin-top: 24px; display: grid; gap: 18px; }
 .watch-main { min-width: 0; scroll-margin-top: 92px; }
@@ -266,14 +271,21 @@ input::placeholder { color: var(--muted); }
   .card-meta { font-size: 11px; }
   .poster-wrap { border-radius: 7px; }
   .tag.on-poster { bottom: 5px; right: 5px; max-width: calc(100% - 10px); }
-  .detail-hero { grid-template-columns: minmax(80px, 28%) minmax(0, 1fr); gap: 14px; padding: 20px 16px; }
+  .detail-hero { grid-template-columns: minmax(76px, 26%) minmax(0, 1fr); gap: 10px 12px; padding: 14px; }
   .detail-info { display: contents; }
-  .detail-info h1 { grid-column: 2; grid-row: 1; align-self: start; font-size: clamp(23px, 6.5vw, 35px); margin-top: 27px; }
-  .detail-poster { grid-column: 1; grid-row: 1 / span 3; }
-  .detail-info .eyebrow { grid-column: 2; grid-row: 1; align-self: start; }
-  .detail-info .hero-meta, .detail-info .credit { grid-column: 2; margin: 0; }
-  .detail-plot, .detail-actions { grid-column: 1 / -1; margin-top: 5px; }
-  .detail-plot p { font-size: 13px; }
+  .detail-poster { grid-column: 1; grid-row: 1; align-self: start; border-radius: 8px; }
+  .detail-summary { grid-column: 2; grid-row: 1; }
+  .detail-summary h1 { font-size: clamp(20px, 5.4vw, 27px); margin: 4px 0 6px; line-height: 1.22; }
+  .detail-summary .eyebrow { font-size: 10px; }
+  .detail-summary .hero-meta { margin-bottom: 5px; gap: 3px 6px; }
+  .detail-summary .hero-meta span { gap: 5px; }
+  .detail-summary .credit { font-size: 11px; line-height: 1.4; margin-block: 2px; }
+  .detail-plot, .detail-actions { grid-column: 1 / -1; margin-top: 0; }
+  .detail-plot p { font-size: 12px; line-height: 1.55; }
+  .compact-detail .detail-plot p { -webkit-line-clamp: 2; }
+  .detail-actions .button { flex: 1; min-width: 0; padding: 9px 12px; }
+  .detail-page .back-link { margin-bottom: 10px; }
+  .watch-layout { margin-top: 14px; }
   .watch-main { scroll-margin-top: 136px; }
   .episodes { grid-template-columns: repeat(auto-fill, minmax(65px, 1fr)); }
   .site-footer nav { margin-left: 0; }

@@ -489,6 +489,7 @@ function DetailView({ title, year, requestedEpisode, favorites, onFavorite }) {
   const [activeGroup, setActiveGroup] = useState('');
   const [error, setError] = useState('');
   const [playing, setPlaying] = useState(Boolean(requestedEpisode));
+  const [expanded, setExpanded] = useState(false);
   const playerRef = useRef(null);
   const scrollOnPlay = useRef(false);
 
@@ -502,6 +503,7 @@ function DetailView({ title, year, requestedEpisode, favorites, onFavorite }) {
   useEffect(() => {
     let cancelled = false;
     setPlaying(Boolean(requestedEpisode));
+    setExpanded(false);
     setVideo(null);
     setError('');
     loadSources()
@@ -537,9 +539,10 @@ function DetailView({ title, year, requestedEpisode, favorites, onFavorite }) {
   };
   const startPlayback = () => {
     if (!episode) return;
-    if (playing) playerRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    if (playing) playerRef.current?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     else { scrollOnPlay.current = true; setPlaying(true); }
   };
+  const canExpand = Boolean(video.content || video.actors || video.director);
   const saved = favorites.some(item => workKey(item) === workKey({ title: video.stableTitle || video.title, year: video.stableYear || video.year }));
   const selectGroup = group => {
     const currentIndex = selectedGroup?.episodes.findIndex(item => item.url === episode?.url) ?? -1;
@@ -552,18 +555,25 @@ function DetailView({ title, year, requestedEpisode, favorites, onFavorite }) {
   };
   return h(PageContent, { mainClass: 'detail-page' }, [
     h('a', { className: 'back-link', href: '#/' }, [h(Icon, { name: 'arrow', size: 18 }), '返回发现']),
-    h('section', { className: 'detail-hero', 'aria-label': '影视信息' }, [
+    h('section', { className: `detail-hero${expanded ? ' expanded-detail' : ' compact-detail'}`, 'aria-label': '影视信息' }, [
       h('img', { className: 'hero-backdrop', src: video.poster || FALLBACK_POSTER, alt: '', onError: useFallback }),
       h('img', { className: 'detail-poster', src: video.poster || FALLBACK_POSTER, alt: video.title, onError: useFallback }),
       h('div', { className: 'detail-info' }, [
-        h('p', { className: 'eyebrow' }, video.type || '影视详情'),
-        h('h1', null, video.title),
-        h('div', { className: 'hero-meta' }, [video.year, video.area, video.language, video.remark].filter(Boolean).map((value, i) => h('span', { key: i }, value))),
-        video.director && h('p', { className: 'credit' }, `导演：${video.director}`),
-        video.actors && h('p', { className: 'credit' }, `主演：${video.actors}`),
+        h('div', { className: 'detail-summary' }, [
+          h('p', { className: 'eyebrow' }, video.type || '影视详情'),
+          h('h1', null, video.title),
+          h('div', { className: 'hero-meta' }, [video.year, video.area, video.language, video.remark].filter(Boolean).map((value, i) => h('span', { key: i }, value))),
+          h('div', { className: 'detail-credits', id: 'detail-credits' }, [
+            video.director && h('p', { className: 'credit' }, `导演：${video.director}`),
+            video.actors && h('p', { className: 'credit' }, `主演：${video.actors}`),
+          ]),
+        ]),
         h('div', { className: 'detail-plot' }, [
-          h('h2', null, '简介'),
-          h('p', null, video.content || '暂无剧情简介。'),
+          h('div', { className: 'detail-plot-heading' }, [
+            h('h2', null, '简介'),
+            canExpand && h('button', { className: 'detail-expand', type: 'button', 'aria-expanded': expanded, 'aria-controls': 'detail-description-text detail-credits', onClick: () => setExpanded(value => !value) }, expanded ? '收起详情' : '展开详情'),
+          ]),
+          h('p', { id: 'detail-description-text' }, video.content || '暂无剧情简介。'),
         ]),
         h('div', { className: 'detail-actions' }, [
           h('button', { className: 'button hero-primary', type: 'button', disabled: !episode, onClick: startPlayback }, [h(Icon, { name: 'play' }), playing ? '继续播放' : '立即播放']),
