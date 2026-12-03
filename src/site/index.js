@@ -4,6 +4,7 @@ import { bindDialog, showDialog } from 'https://lsong.org/scripts/dom/dialog.js'
 import {
   DEFAULT_PROXY,
   fetchDetail,
+  getApiOrigin,
   fetchVideos,
   mergeVideos,
   workKey,
@@ -13,6 +14,7 @@ import {
 import { workPath, browsePath, currentRoute } from './router.js';
 import { CATEGORIES, categoryOf, matchesCategory, newestFirst, toggleFavorite } from './catalog.js';
 import { getTheme, setTheme } from './theme.js';
+import { readCache, writeCache, detailCacheKey } from './cache.js';
 
 const FALLBACK_POSTER = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="420" height="600" viewBox="0 0 420 600"%3E%3Crect width="420" height="600" fill="%2323252b"/%3E%3Ccircle cx="210" cy="260" r="70" fill="none" stroke="%23424752" stroke-width="2"/%3E%3Cpath d="M190 222l62 38-62 38z" fill="%23cbd0d6"/%3E%3Ctext x="210" y="370" text-anchor="middle" fill="%238b929e" font-family="sans-serif" font-size="18"%3ENO POSTER%3C/text%3E%3C/svg%3E';
 const PAGE_SIZE = 36;
@@ -31,7 +33,7 @@ function Icon({ name, size = 20 }) {
   return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' }, paths[name]);
 }
 
-const getProxy = () => localStorage.getItem('api_proxy') ?? DEFAULT_PROXY;
+const getProxy = () => { try { return localStorage.getItem('api_proxy') ?? DEFAULT_PROXY; } catch { return DEFAULT_PROXY; } };
 const loadSources = () => fetch(new URL('./vod.json', import.meta.url)).then(response => {
   if (!response.ok) throw new Error('无法读取数据源配置');
   return response.json();
@@ -108,9 +110,10 @@ function DetailSkeleton() {
 }
 
 function useCatalog(query) {
-  const [state, setState] = useState({ videos: [], loading: true, failed: 0, error: '', hasMore: true, autoBlocked: false });
+  const [state, setState] = useState({ videos: [], loading: true, failed: 0, error: '', hasMore: true, autoBlocked: false, cached: false });
   const sources = useRef(null);
   const pages = useRef(null);
+  const batches = useRef(new Map());
   const busy = useRef(false);
   const generation = useRef(0);
 
@@ -126,15 +129,26 @@ function useCatalog(query) {
         sources.current = config.filter(source => source.isEnabled !== false);
         pages.current = Object.fromEntries(sources.current.map(source => [source.id, 1]));
       }
-      const result = await fetchVideos(sources.current, { ac: 'detail', wd: query }, getProxy(), pages.current);
+      const initialCount = mergeVideos(...batches.current.values()).length;
+      const applyBatch = result => {
+        for (const batch of result.batches) batches.current.set(JSON.stringify([batch.sourceId, batch.page]), batch.videos);
+        return newestFirst(mergeVideos(...batches.current.values()));
+      };
+      const result = await fetchVideos(sources.current, { ac: 'detail', wd: query }, getProxy(), pages.current, {
+        onCached: cached => {
+          if (id !== generation.current) return;
+          const videos = applyBatch(cached);
+          setState(prev => ({ ...prev, videos, cached: true }));
+        },
+      });
       if (id !== generation.current) return;
       pages.current = result.nextPages;
-      setState(prev => {
-        const videos = newestFirst(mergeVideos(prev.videos, result.videos));
-        const error = result.failed && !result.succeeded ? '数据源暂时无法连接，请重试。' : '';
-        return { videos, loading: false, failed: result.failed, error, hasMore: Object.keys(pages.current).length > 0,
-          autoBlocked: !!error || (videos.length === prev.videos.length && !!Object.keys(pages.current).length) };
-      });
+      const videos = applyBatch(result);
+      const error = result.failed && !result.succeeded
+        ? (videos.length ? '暂时无法更新，已保留上次加载的内容。' : '数据源暂时无法连接，请重试。') : '';
+      setState({ videos, loading: false, failed: result.failed, error, cached: result.cached,
+        hasMore: Object.keys(pages.current).length > 0,
+        autoBlocked: !!error || (videos.length === initialCount && !!Object.keys(pages.current).length) });
     } catch (error) {
       if (id === generation.current) setState(prev => ({ ...prev, loading: false, error: error.message || '无法加载目录', autoBlocked: true }));
     } finally {
@@ -150,14 +164,16 @@ function useCatalog(query) {
   return { ...state, loadMore };
 }
 
-function Carousel({ videos, loading }) {
+function Carousel({ videos, loading, cached }) {
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const [interacting, setInteracting] = useState(false);
   const [reduced, setReduced] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   const slides = useRef([]);
-  // Freeze the initial selection so fetching further catalog pages does not jump the carousel.
-  if (!slides.current.length && videos.length) {
+  const staleSlides = useRef(false);
+  // Replace initial cached slides once fresh data arrives, then keep the selection stable during pagination.
+  if ((!slides.current.length || (staleSlides.current && !loading && !cached)) && videos.length) {
+    staleSlides.current = cached;
     const candidates = videos.filter(video => video.poster);
     const distinct = [];
     for (const category of CATEGORIES) {
@@ -167,7 +183,8 @@ function Carousel({ videos, loading }) {
     slides.current = [...distinct, ...candidates.filter(video => !distinct.includes(video))].slice(0, 5);
     if (!slides.current.length) slides.current = videos.slice(0, 5);
   }
-  const items = slides.current;
+  const currentVideos = new Map(videos.map(video => [workKey(video), video]));
+  const items = slides.current.map(video => currentVideos.get(workKey(video)) || video);
   useEffect(() => {
     const media = matchMedia('(prefers-reduced-motion: reduce)');
     const change = event => setReduced(event.matches);
@@ -203,7 +220,7 @@ function Carousel({ videos, loading }) {
     ]),
     items.length > 1 && h('div', { className: 'carousel-controls' }, [
       h('div', { className: 'carousel-dots', 'aria-label': '轮播页码' }, items.map((item, i) => h('button', { type: 'button', key: workKey(item),
-        className: i === index ? 'active' : '', 'aria-label': `第 ${i + 1} 张：${item.title}`, 'aria-current': i === index ? 'true' : undefined,
+        className: i === index % items.length ? 'active' : '', 'aria-label': `第 ${i + 1} 张：${item.title}`, 'aria-current': i === index % items.length ? 'true' : undefined,
         onClick: () => setIndex(i) }))),
       h('div', { className: 'carousel-arrows' }, [
         h('button', { className: 'hero-icon', type: 'button', 'aria-label': '上一张', onClick: () => move(-1) }, h(Icon, { name: 'left' })),
@@ -278,7 +295,7 @@ function CatalogView({ route }) {
   const message = notice && h('div', { className: 'notice', role: 'status' }, [h('span', null, notice),
     h('button', { className: 'text-button', type: 'button', disabled: catalog.loading || !catalog.hasMore, onClick: catalog.loadMore }, '继续加载')]);
   if (home) return h(PageContent, { mainClass: 'tv-main' }, [
-    h(Carousel, { videos, loading: catalog.loading }),
+    h(Carousel, { videos, loading: catalog.loading, cached: catalog.cached }),
     ...CATEGORIES.map(item => h(CategoryShelf, { key: item.id, category: item, videos: videos.filter(video => matchesCategory(video, item.id)), loading: catalog.loading })),
     h('section', { className: 'catalog-section latest-section', 'aria-label': '最近更新' }, [
       h('div', { className: 'catalog-heading' }, [h('h2', null, '最近更新'), h('span', { className: 'catalog-count' }, `已加载 ${videos.length} 部`)]),
@@ -490,6 +507,9 @@ function DetailView({ title, year, requestedEpisode, favorites, onFavorite }) {
   const [error, setError] = useState('');
   const [playing, setPlaying] = useState(Boolean(requestedEpisode));
   const [expanded, setExpanded] = useState(false);
+  const [refreshError, setRefreshError] = useState('');
+  const selection = useRef(null);
+  selection.current = { episode, activeGroup, playing };
   const playerRef = useRef(null);
   const scrollOnPlay = useRef(false);
 
@@ -502,24 +522,52 @@ function DetailView({ title, year, requestedEpisode, favorites, onFavorite }) {
 
   useEffect(() => {
     let cancelled = false;
+    let shown = false;
     setPlaying(Boolean(requestedEpisode));
     setExpanded(false);
     setVideo(null);
     setError('');
-    loadSources()
-      .then(config => loadAggregatedDetail(config, title, year))
-      .then(result => {
-        if (cancelled) return;
-        const groups = groupEpisodes(result.episodes);
-        const requested = findEpisode(groups, requestedEpisode);
-        const initialGroup = requested?.group || groups[0];
+    setRefreshError('');
+    const key = detailCacheKey(getApiOrigin(), normalizeWorkTitle(title), normalizeWorkYear(year));
+    const show = result => {
+      if (cancelled) return;
+      let groups = groupEpisodes(result.episodes);
+      const previous = shown ? selection.current : null;
+      // Do not interrupt the currently playing stream during metadata refresh.
+      if (previous?.playing && previous.episode && !result.episodes.some(item => item.url === previous.episode.url && item.groupKey === previous.episode.groupKey)) {
+        result = { ...result, episodes: [...result.episodes, previous.episode] };
+        groups = groupEpisodes(result.episodes);
+      }
+      const current = previous?.episode && groups.find(group => group.key === previous.activeGroup);
+      const same = current?.episodes.find(item => item.url === previous.episode.url);
+      const requested = findEpisode(groups, requestedEpisode);
+      const initialGroup = current || requested?.group || groups[0];
+      if (!shown) {
         const canonicalPath = workPath({ title: result.stableTitle, year: result.stableYear }, requestedEpisode);
         if (window.location.hash !== canonicalPath) window.history.replaceState(null, '', canonicalPath);
-        setVideo(result);
-        setActiveGroup(initialGroup?.key || '');
-        setEpisode(requested?.episode || initialGroup?.episodes[0] || null);
-      })
-      .catch(reason => { if (!cancelled) setError(reason.message); });
+      }
+      setVideo(result);
+      setActiveGroup(initialGroup?.key || '');
+      setEpisode(same || (current ? current.episodes[0] : requested?.episode) || initialGroup?.episodes[0] || null);
+      shown = true;
+    };
+    void (async () => {
+      try {
+        const cached = await readCache(key);
+        if (cancelled) return;
+        if (cached && Array.isArray(cached.episodes)) show(cached);
+        const config = await loadSources();
+        if (cancelled) return;
+        const result = await loadAggregatedDetail(config, title, year);
+        if (cancelled) return;
+        show(result);
+        void writeCache(key, result);
+      } catch (reason) {
+        if (cancelled) return;
+        if (shown) setRefreshError('暂时无法更新，正在显示缓存内容。');
+        else setError(reason.message);
+      }
+    })();
     return () => { cancelled = true; };
   }, [title, year, requestedEpisode]);
 
@@ -555,6 +603,7 @@ function DetailView({ title, year, requestedEpisode, favorites, onFavorite }) {
   };
   return h(PageContent, { mainClass: 'detail-page' }, [
     h('a', { className: 'back-link', href: '#/' }, [h(Icon, { name: 'arrow', size: 18 }), '返回发现']),
+    refreshError && h('div', { className: 'notice', role: 'status' }, refreshError),
     h('section', { className: `detail-hero${expanded ? ' expanded-detail' : ' compact-detail'}`, 'aria-label': '影视信息' }, [
       h('img', { className: 'hero-backdrop', src: video.poster || FALLBACK_POSTER, alt: '', onError: useFallback }),
       h('img', { className: 'detail-poster', src: video.poster || FALLBACK_POSTER, alt: video.title, onError: useFallback }),

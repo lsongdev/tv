@@ -1,3 +1,5 @@
+import { readCache, writeCache, cachedRequestKey } from './cache.js';
+
 const DEFAULT_PROXY = 'https://proxy.mengze.vip/proxy/';
 const WORKER_ORIGIN = 'https://tv.lsong.org';
 
@@ -13,6 +15,7 @@ function requestWithTimeout(url, timeout = 12000) {
   const timer = setTimeout(() => controller.abort(), timeout);
   return fetch(url, {
     signal: controller.signal,
+    cache: 'no-cache',
     headers: { Accept: 'application/json' },
   }).finally(() => clearTimeout(timer));
 }
@@ -104,7 +107,9 @@ function buildUrl(source, params) {
   return url.toString();
 }
 
-export async function fetchSource(source, params = {}, proxy = DEFAULT_PROXY) {
+const inFlight = new Map();
+
+async function requestSource(source, params, proxy) {
   const apiUrl = new URL('/api/vod', getApiOrigin());
   apiUrl.searchParams.set('source', source.id);
   Object.entries(params).forEach(([key, value]) => {
@@ -128,6 +133,19 @@ export async function fetchSource(source, params = {}, proxy = DEFAULT_PROXY) {
     const target = buildUrl(source, params);
     return requestData(`${proxy}${encodeURIComponent(target)}`);
   }
+}
+
+export function fetchSource(source, params = {}, proxy = DEFAULT_PROXY) {
+  const key = cachedRequestKey(getApiOrigin(), source, params);
+  const requestKey = JSON.stringify([key, proxy]);
+  if (inFlight.has(requestKey)) return inFlight.get(requestKey);
+  const promise = requestSource(source, params, proxy).then(data => {
+    // Do not cache error payloads or wait for disk before rendering.
+    void writeCache(key, data);
+    return data;
+  }).finally(() => inFlight.delete(requestKey));
+  inFlight.set(requestKey, promise);
+  return promise;
 }
 
 export function workKey(video) {
@@ -162,33 +180,40 @@ export function nextSourcePage(data, requestedPage) {
   return page + 1;
 }
 
-export async function fetchVideos(sources, params, proxy = DEFAULT_PROXY, pages = null) {
+// A batch reports cached data first, then replaces successful sources with fresh responses.
+export async function fetchVideos(sources, params, proxy = DEFAULT_PROXY, pages = null, { onCached, read = readCache } = {}) {
   const enabledSources = sources.filter(source => source.isEnabled !== false && (!pages || Object.hasOwn(pages, source.id)));
-  const results = await Promise.allSettled(
-    enabledSources.map(async source => {
-      const page = pages?.[source.id] ?? params.pg ?? 1;
-      const data = await fetchSource(source, { ...params, pg: page }, proxy);
-      return { source, data, page };
-    }),
-  );
-  const rawVideos = [];
-  const nextPages = {};
-  let succeeded = 0;
-  results.forEach((result, index) => {
-    const source = enabledSources[index];
-    if (result.status === 'rejected') {
-      nextPages[source.id] = pages?.[source.id] ?? params.pg ?? 1;
-      return;
-    }
-    succeeded++;
-    const { data, page } = result.value;
-    for (const item of data.list) {
-      if (item && typeof item === 'object') rawVideos.push(normalizeVideo(item, source));
-    }
-    const next = nextSourcePage(data, page);
-    if (next !== null) nextPages[source.id] = next;
+  const requests = enabledSources.map(source => {
+    const page = pages?.[source.id] ?? params.pg ?? 1;
+    return { source, page, params: { ...params, pg: page } };
   });
-  return { videos: mergeVideos(rawVideos), total: rawVideos.length, failed: results.length - succeeded, succeeded, nextPages };
+  const cached = onCached ? await Promise.all(requests.map(async request => {
+    const data = await read(cachedRequestKey(getApiOrigin(), request.source, request.params));
+    return Array.isArray(data?.list) ? data : null;
+  })) : [];
+  const aggregate = (data, failures = []) => {
+    const rawVideos = [], nextPages = {}, batches = [];
+    requests.forEach(({ source, page }, index) => {
+      const response = data[index];
+      if (response) {
+        const videos = response.list.filter(item => item && typeof item === 'object').map(item => normalizeVideo(item, source));
+        rawVideos.push(...videos);
+        batches.push({ sourceId: source.id, page, videos });
+      }
+      const next = failures[index] || !response ? page : nextSourcePage(response, page);
+      if (next !== null) nextPages[source.id] = next;
+    });
+    return {
+      videos: mergeVideos(rawVideos), total: rawVideos.length, nextPages, batches,
+      failed: failures.filter(Boolean).length,
+      succeeded: failures.length ? requests.length - failures.filter(Boolean).length : data.filter(Boolean).length,
+      cached: data.some((value, index) => !!value && (failures[index] || !failures.length)),
+    };
+  };
+  if (cached.some(Boolean)) onCached(aggregate(cached));
+  const results = await Promise.allSettled(requests.map(({ source, params }) => fetchSource(source, params, proxy)));
+  return aggregate(results.map((result, index) => result.status === 'fulfilled' ? result.value : cached[index]),
+    results.map(result => result.status === 'rejected'));
 }
 
 export async function fetchDetail(source, id, proxy = DEFAULT_PROXY) {

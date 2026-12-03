@@ -10,10 +10,13 @@
   <meta property="og:title" content="Lsong’s TV">
   <meta property="og:description" content="好内容，不用到处找。">
   <meta name="twitter:card" content="summary">
-  <link rel="icon" type="image/png" href="https://lsong.org/assets/web/icon.png">
+  <link rel="icon" type="image/png" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="manifest" href="./manifest.json">
   <link rel="stylesheet" href="./index.css">
   <script type="module" src="./theme.js"></script>
+  <script type="module" src="./pwa.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.6.17/dist/hls.min.js"></script>
   <script type="module" src="./index.js"></script>
 </head>
@@ -56,10 +59,16 @@
     <a class="footer-brand" href="https://lsong.org">lsong.org</a>
     <p>Independent software, made with care.</p>
     <nav aria-label="页脚导航">
+      <button class="install-app" id="install-app" type="button" hidden>安装应用</button>
       <a href="https://lsong.org/terms.html">Terms</a>
       <a href="https://lsong.org/privacy.html">Privacy</a>
     </nav>
   </footer>
+  <dialog class="settings-dialog install-dialog" id="install-dialog">
+    <div class="dialog-header"><h2>安装 Lsong TV</h2></div>
+    <div class="dialog-body"><p id="install-help" class="muted"></p></div>
+    <form method="dialog" class="dialog-footer"><button class="button" value="close">关闭</button></form>
+  </dialog>
   <noscript>此网站需要启用 JavaScript。</noscript>
 </body>
 </html>

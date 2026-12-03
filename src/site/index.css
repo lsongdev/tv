@@ -302,3 +302,6 @@ input::placeholder { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.install-app { padding: 0; background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
+.install-app[hidden] { display: none; }
