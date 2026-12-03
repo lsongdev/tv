@@ -1,7 +1,9 @@
 name: Live API smoke test
 
 on:
-  push:
+  workflow_run:
+    workflows: [GitHub Pages]
+    types: [completed]
     branches: [master]
   workflow_dispatch:
 
@@ -10,6 +12,7 @@ permissions:
 
 jobs:
   worker:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -19,78 +22,52 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Verify deployed Worker API from Pages origin
-        shell: bash
+      - name: Verify gateway and available sources
         run: |
           node --input-type=module <<'JS'
           const origin = '${{ matrix.origin }}';
           const base = 'https://tv.lsong.org';
-          let failed = false;
-          async function probe(path, validate) {
-            try {
-              const response = await fetch(base + path, {
-                headers: { Origin: origin, Accept: 'application/json' },
-                signal: AbortSignal.timeout(25000),
-              });
-              const cors = response.headers.get('access-control-allow-origin');
-              console.log(path, 'HTTP', response.status, 'CORS:', cors, 'type:', response.headers.get('content-type'));
-              const data = await response.json();
-              if (!response.ok || !validate(data) || (cors !== origin && cors !== '*')) {
-                failed = true;
-                console.error('API status, JSON shape or CORS check failed:', path);
-              }
-              return data;
-            } catch (error) {
-              failed = true;
-              console.error(path, error.message, error.cause?.code || '');
-            }
+          async function request(path) {
+            const response = await fetch(base + path, {
+              headers: { Origin: origin, Accept: 'application/json' },
+              signal: AbortSignal.timeout(25000),
+            });
+            const cors = response.headers.get('access-control-allow-origin');
+            console.log(path, 'HTTP', response.status, 'CORS:', cors);
+            if (cors !== origin && cors !== '*') throw new Error('Invalid CORS: ' + path);
+            if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Expected JSON: ' + path);
+            return { status: response.status, data: await response.json() };
           }
-          const sources = await probe('/api/sources', data => Array.isArray(data) && data.length > 0);
-          const enabled = Array.isArray(sources) ? sources.filter(s => s.isEnabled !== false) : [];
-          await Promise.all(enabled.map(source => probe('/api/vod?ac=detail&pg=1&source=' + encodeURIComponent(source.id), data => Array.isArray(data.list))));
-          if (failed) process.exitCode = 1;
+          const sources = await request('/api/sources');
+          if (sources.status !== 200 || !Array.isArray(sources.data) || !sources.data.length) throw new Error('Invalid source list');
+          const enabled = sources.data.filter(s => s.isEnabled !== false);
+          const results = await Promise.allSettled(enabled.map(async source => {
+            const { status, data } = await request('/api/vod?ac=detail&pg=1&source=' + encodeURIComponent(source.id));
+            if (status === 502 && data?.code === 0 && typeof data.message === 'string') {
+              console.log('::warning::Upstream unavailable: ' + source.id + ' (' + data.message + ')');
+              return false;
+            }
+            if (status !== 200 || !Array.isArray(data?.list)) throw new Error('Invalid gateway response: ' + source.id);
+            return true;
+          }));
+          const errors = results.filter(result => result.status === 'rejected');
+          const healthy = results.filter(result => result.status === 'fulfilled' && result.value).length;
+          console.log('Healthy sources:', healthy, '/', enabled.length);
+          for (const error of errors) console.error(error.reason);
+          if (errors.length || healthy === 0) process.exitCode = 1;
           JS
   browser:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - run: npm run build
       - run: npm install --no-save --package-lock=false playwright
       - run: npx playwright install chromium --with-deps
-      - name: Load both deployed frontends in Chromium
-        run: |
-          node --input-type=module <<'JS'
-          import { chromium } from 'playwright';
-          const browser = await chromium.launch({ headless: true });
-          let failed = false;
-          try {
-            for (const url of ['https://lsong.org/tv/', 'https://tv.lsong.org/']) {
-              const page = await browser.newPage();
-              console.log('Checking', url);
-              await page.route('**/*', route => ['image', 'media'].includes(route.request().resourceType()) ? route.abort() : route.continue());
-              page.on('pageerror', error => console.error('Page error:', error.message));
-              page.on('console', msg => { if (msg.type() === 'error') console.error('Console:', msg.text()); });
-              page.on('requestfailed', req => { if (!['image', 'media'].includes(req.resourceType())) console.error('Request failed:', req.url(), req.failure()?.errorText); });
-              let wrongApi = false;
-              page.on('request', req => {
-                const target = new URL(req.url());
-                if (target.pathname === '/api/vod' && target.origin !== 'https://tv.lsong.org') {
-                  wrongApi = true;
-                  console.error('Incorrect API origin:', target.origin);
-                }
-              });
-              page.on('response', res => { if (/\/api\/vod|\/vod\.json|\/index\.js|\/client\.js|\/router\.js/.test(res.url())) console.log('Response:', res.status(), res.url()); });
-              try {
-                await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-                await page.locator('.video-card').first().waitFor({ timeout: 60000 });
-                if (wrongApi) throw new Error('Catalog API was requested from an incorrect origin');
-                console.log('Video cards:', await page.locator('.video-card').count());
-              } catch (error) {
-                failed = true;
-                console.error('Browser test failed:', error.message, 'notice:', await page.locator('.notice').allTextContents());
-              } finally { await page.close(); }
-            }
-          } finally { await browser.close(); }
-          if (failed) process.exitCode = 1;
-          JS
+      - name: Verify both live deployments with Chromium
+        run: node scripts/check-browser.mjs
