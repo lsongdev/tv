@@ -42,7 +42,42 @@ jobs:
             }
           }
           const sources = await probe('/api/sources', data => Array.isArray(data) && data.length > 0);
-          const enabled = Array.isArray(sources) ? sources.filter(s => s.isEnabled !== false).slice(0, 3) : [];
-          await Promise.all(enabled.map(source => probe('/api/vod?ac=list&pg=1&source=' + encodeURIComponent(source.id), data => Array.isArray(data.list))));
+          const enabled = Array.isArray(sources) ? sources.filter(s => s.isEnabled !== false) : [];
+          await Promise.all(enabled.map(source => probe('/api/vod?ac=detail&pg=1&source=' + encodeURIComponent(source.id), data => Array.isArray(data.list))));
+          if (failed) process.exitCode = 1;
+          JS
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --no-save --package-lock=false playwright
+      - run: npx playwright install chromium --with-deps
+      - name: Load both deployed frontends in Chromium
+        run: |
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          const browser = await chromium.launch({ headless: true });
+          let failed = false;
+          try {
+            for (const url of ['https://lsongdev.github.io/tv/', 'https://tv.lsong.org/']) {
+              const page = await browser.newPage();
+              console.log('Checking', url);
+              await page.route('**/*', route => ['image', 'media'].includes(route.request().resourceType()) ? route.abort() : route.continue());
+              page.on('pageerror', error => console.error('Page error:', error.message));
+              page.on('console', msg => { if (msg.type() === 'error') console.error('Console:', msg.text()); });
+              page.on('requestfailed', req => { if (!['image', 'media'].includes(req.resourceType())) console.error('Request failed:', req.url(), req.failure()?.errorText); });
+              page.on('response', res => { if (/\/api\/vod|\/vod\.json|\/index\.js|\/client\.js|\/router\.js/.test(res.url())) console.log('Response:', res.status(), res.url()); });
+              try {
+                await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+                await page.locator('.video-card').first().waitFor({ timeout: 60000 });
+                console.log('Video cards:', await page.locator('.video-card').count());
+              } catch (error) {
+                failed = true;
+                console.error('Browser test failed:', error.message, 'notice:', await page.locator('.notice').allTextContents());
+              } finally { await page.close(); }
+            }
+          } finally { await browser.close(); }
           if (failed) process.exitCode = 1;
           JS
