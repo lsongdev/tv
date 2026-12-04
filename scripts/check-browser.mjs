@@ -79,6 +79,27 @@ try {
       assert.ok((await card.boundingBox()).height > collapsedHeight + 100, 'Full description did not expand');
       await page.getByRole('button', { name: '收起详情' }).click();
       assert.ok(Math.abs((await card.boundingBox()).height - collapsedHeight) <= 2, 'Detail card did not collapse');
+      // Player must fill the content column on wide and narrow screens.
+      await page.route('https://example.com/fixture.m3u8', route => route.fulfill({ status: 200, contentType: 'application/vnd.apple.mpegurl', body: '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-ENDLIST\n' }));
+      await page.getByRole('button', { name: '立即播放' }).click();
+      await page.locator('#video-player').waitFor();
+      for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 800 }]) {
+        await page.setViewportSize(viewport);
+        const dimensions = await page.evaluate(() => {
+          const width = selector => document.querySelector(selector).getBoundingClientRect().width;
+          const video = document.querySelector('#video-player');
+          return { card: width('.detail-hero'), shell: width('.player-shell'), video: width('#video-player'), maxHeight: getComputedStyle(video).maxHeight, tabs: getComputedStyle(document.querySelector('.source-tabs')).scrollbarWidth };
+        });
+        assert.ok(Math.abs(dimensions.card - dimensions.shell) <= 1, 'Player shell does not fill detail width');
+        assert.ok(Math.abs(dimensions.shell - dimensions.video - 2) <= 1, 'Video does not fill player shell');
+        assert.equal(dimensions.maxHeight, 'none', 'Video height must not constrain full width');
+        assert.equal(dimensions.tabs, 'none');
+      }
+      await page.evaluate(() => { location.hash = '#/browse/movie'; });
+      await page.locator('.filter-bar').waitFor();
+      const filters = await page.locator('.filter-bar').evaluate(el => ({ scrollbar: getComputedStyle(el).scrollbarWidth, overflow: getComputedStyle(el).overflowX }));
+      assert.equal(filters.scrollbar, 'none');
+      assert.equal(filters.overflow, 'auto');
       assert.deepEqual(wrongApis, []);
       assert.deepEqual(errors, []);
       console.log(url, 'release', actual, 'home, theme, responsive layout and favorites passed');
